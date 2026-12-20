@@ -1,7 +1,7 @@
 const ROLES = {
   SUPER_ADMIN: 'super_admin',
   ORGANIZER: 'organizer',
-  TEAM_MANAGER: 'team_manager',
+  TEAM: 'team', // the captain: owns one team and registers it into tournaments
   PLAYER: 'player',
   SCORER: 'scorer',
 };
@@ -32,4 +32,7 @@ const WICKET_TYPES = {
   OTHER: 'other',
 };
 
-module.exports = { ROLES, MATCH_STATUS, BALL_EXTRA_TYPES, WICKET_TYPES };
+// Roles a person may pick for themselves at sign-up. super_admin / scorer are never self-service.
+const SELF_REGISTER_ROLES = [ROLES.PLAYER, ROLES.TEAM, ROLES.ORGANIZER];
+
+module.exports = { SELF_REGISTER_ROLES, ROLES, MATCH_STATUS, BALL_EXTRA_TYPES, WICKET_TYPES };

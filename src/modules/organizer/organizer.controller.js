@@ -1,65 +1,11 @@
-// const { User } = require("../../models");
-// const bcrypt = require('bcryptjs'); 
-// const apiResponse = require("../../utils/apiResponse");
-// const catchAsync = require("../../utils/catchAsync");
-
-// const DEFAULT_PLAYER_PASSWORD = process.env.DEFAULT_PLAYER_PASSWORD || '000000';
-// const list = catchAsync(async (req, res) => {
-//     const { page = 1, limit = 20 } = req.query;
-//     const organizer = await User.find(
-//         { role: 'organizer' },
-//         { _id: 1, email: 1, name: 1, phone: 1 }
-//     )
-//         .skip((page - 1) * limit)
-//         .limit(Number(limit));
-//     apiResponse(res, 200, 'Organizers fetched', organizer);
-// });
-
-// const createPlayer = catchAsync(async (req, res) => {
-//     const email = (req.body.email || '').trim().toLowerCase();
-
-//     console.log("hhhhhhh",email)
-
-//     if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
-//         return apiResponse(res, 400, 'A valid emaisdfsdl is required');
-//     }
-
-//     const exists = await User.findOne({ email });
-//     if (exists) {
-//         return apiResponse(res, 409, 'A user with this email already exists');
-//     }
-
-//     const passwordHash = await bcrypt.hash(DEFAULT_PLAYER_PASSWORD, 10);
-
-//     const player = await User.create({
-//         name: email.split('@')[0],   // schema requires name; player can edit it later
-//         email,
-//         passwordHash,
-//         role: 'player',
-//         status: 'approved',          // organizer-created, so no approval needed
-//     });
-
-//     apiResponse(res, 201, 'Player created', {
-//         _id: player._id,
-//         name: player.name,
-//         email: player.email,
-//         role: player.role,
-//         status: player.status,
-//     });
-// });
-
-
-// module.exports = { list, createPlayer }
-
-
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const { User, Player, Team, PlayingXI } = require('../../models');
 const apiResponse = require('../../utils/apiResponse');
 const catchAsync = require('../../utils/catchAsync');
 const { orgIdOf } = require('../../utils/orgId');
 
-const DEFAULT_PLAYER_PASSWORD = process.env.DEFAULT_PLAYER_PASSWORD || '000000';
 const PLAYER_TYPES = ['batter', 'bowler', 'all_rounder', 'wicket_keeper'];
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -72,15 +18,17 @@ const createPlayer = catchAsync(async (req, res) => {
 
   let user = await User.findOne({ email });
   let createdUser = false;
+  let temporaryPassword = null; // random per player; shown once to the organizer (never a shared '000000')
 
   if (user && user.role !== 'player') {
     return apiResponse(res, 409, 'This email belongs to a non-player account');
   }
   if (!user) {
+    temporaryPassword = crypto.randomBytes(6).toString('hex');
     user = await User.create({
       name: email.split('@')[0],
       email,
-      passwordHash: await bcrypt.hash(DEFAULT_PLAYER_PASSWORD, 10),
+      passwordHash: await bcrypt.hash(temporaryPassword, 10),
       role: 'player',
       status: 'approved',
     });
@@ -120,6 +68,7 @@ const createPlayer = catchAsync(async (req, res) => {
   apiResponse(res, 201, createdUser ? 'Player created' : 'Existing player added to your organization', {
     _id: player._id,
     userId: { _id: user._id, name: user.name, email: user.email },
+    ...(temporaryPassword && { temporaryPassword }),
   });
 });
 
@@ -210,7 +159,7 @@ const removePlayer = catchAsync(async (req, res) => {
 
   const player = await Player.findOneAndUpdate(
     { _id: id, forPlayer: orgId },
-    { $unset: { forPlayer: orgId } },
+    { $unset: { forPlayer: 1 }, $set: { currentTeam: null } },
     { new: true }
   );
   if (!player) return apiResponse(res, 404, 'Player not found in your organization');

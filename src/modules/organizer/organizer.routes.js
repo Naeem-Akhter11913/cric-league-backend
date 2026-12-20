@@ -13,9 +13,9 @@ router.get('/', authenticate, controller.list);
 // router.post('/players', authenticate , controller.createPlayer)
 // router.get('/:id', controller.getById);
 
-router.get('/players/stats', authenticate, authorize('organizer'), controller.playerStats);
-router.get('/players', authenticate, authorize('organizer'), controller.listPlayers);
-router.post('/players', authenticate, authorize('organizer'), controller.createPlayer);
-router.delete('/players/:id', authenticate, authorize('organizer'), controller.removePlayer);
+router.get('/players/stats', authenticate, authorize(ROLES.ORGANIZER), controller.playerStats);
+router.get('/players', authenticate, authorize(ROLES.ORGANIZER), controller.listPlayers);
+router.post('/players', authenticate, authorize(ROLES.ORGANIZER), controller.createPlayer);
+router.delete('/players/:id', authenticate, authorize(ROLES.ORGANIZER), controller.removePlayer);
 
 module.exports = router;

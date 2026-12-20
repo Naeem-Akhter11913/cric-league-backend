@@ -1,12 +1,28 @@
-const { PlayingXI, Team } = require('../../models');
+const mongoose = require('mongoose');
+const { PlayingXI, Team, Tournament, TournamentSquad } = require('../../models');
 const apiResponse = require('../../utils/apiResponse');
 const catchAsync = require('../../utils/catchAsync');
 
 const MAX_SUBS = 4;
 
+// Which teams may this user touch?
+//  team      -> only the team they captain
+//  organizer -> teams with an APPROVED entry in one of their tournaments
+async function allowedTeamIds(user) {
+    if (user.role === 'team') {
+        const t = await Team.findOne({ managerId: user.id }).select('_id').lean();
+        return t ? [String(t._id)] : [];
+    }
+    const tIds = await Tournament.find({ organizerId: user.id }).distinct('_id');
+    const ids = await TournamentSquad.find({ tournamentId: { $in: tIds }, approvalStatus: 'approved' }).distinct('teamId');
+    return ids.map(String);
+}
+const canUse = async (user, teamId) => mongoose.isValidObjectId(teamId) && (await allowedTeamIds(user)).includes(String(teamId));
+
 const get = catchAsync(async (req, res) => {
     const { teamId, format = 'T20', matchId } = req.query;
     if (!teamId) return apiResponse(res, 400, 'teamId is required');
+    if (!(await canUse(req.user, teamId))) return apiResponse(res, 403, 'You cannot access this team');
     const xi = await PlayingXI.findOne({ teamId, format, matchId: matchId || null }).lean();
     apiResponse(res, 200, 'Playing XI fetched', xi); // null when none saved yet
 });
@@ -14,6 +30,7 @@ const get = catchAsync(async (req, res) => {
 const save = catchAsync(async (req, res) => {
     const { teamId, format = 'T20', matchId = null, players = [], substitutes = [], captain, viceCaptain } = req.body;
 
+    if (!(await canUse(req.user, teamId))) return apiResponse(res, 403, 'You cannot manage this team');
     const team = await Team.findById(teamId).select('players');
     if (!team) return apiResponse(res, 404, 'Team not found');
 
@@ -34,7 +51,7 @@ const save = catchAsync(async (req, res) => {
 
     const saved = await PlayingXI.findOneAndUpdate(
         { teamId, format, matchId },
-        { $set: { players: xi, substitutes: subs, captain, viceCaptain, createdBy: req.user._id } },
+        { $set: { players: xi, substitutes: subs, captain, viceCaptain, createdBy: req.user.id } },
         { new: true, upsert: true, setDefaultsOnInsert: true, runValidators: true }
     );
     apiResponse(res, 200, 'Playing XI saved', saved);
@@ -43,8 +60,9 @@ const save = catchAsync(async (req, res) => {
 
 const list = catchAsync(async (req, res) => {
     const { page = 1, limit = 10, teamId, format } = req.query;
-    const filter = {};
-    if (teamId) filter.teamId = teamId;
+    const allowed = await allowedTeamIds(req.user);
+    const filter = { teamId: { $in: allowed } };
+    if (teamId) filter.teamId = allowed.includes(String(teamId)) ? teamId : { $in: [] };
     if (format) filter.format = format;
 
     const playerName = { path: 'userId', select: 'name' };
@@ -65,8 +83,10 @@ const list = catchAsync(async (req, res) => {
 });
 
 const remove = catchAsync(async (req, res) => {
-    const xi = await PlayingXI.findByIdAndDelete(req.params.id);
+    const xi = await PlayingXI.findById(req.params.id);
     if (!xi) return apiResponse(res, 404, 'Playing XI not found');
+    if (!(await canUse(req.user, xi.teamId))) return apiResponse(res, 403, 'You cannot manage this team');
+    await xi.deleteOne();
     apiResponse(res, 200, 'Playing XI deleted');
 });
 

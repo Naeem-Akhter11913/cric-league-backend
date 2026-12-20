@@ -3,74 +3,52 @@ const mongoose = require('mongoose');
 const apiResponse = require('../../utils/apiResponse');
 const catchAsync = require('../../utils/catchAsync');
 const ApiError = require('../../utils/apiError'); // adjust path/name if yours differs
-const { Tournament } = require('../../models');
+const { Tournament, TournamentSquad, Match } = require('../../models');
 
 const createTournament = catchAsync(async (req, res) => {
-    const {
-        name,
-        logo,
-        format,
-        startDate,
-        endDate,
-        registrationDeadline,
-        venues,
-        rules,
-        status,
-        runnerPrice,
-        winnerPrice
-    } = req.body;
-
-    const tournament = await Tournament.create({
-        name,
-        logo,
-        organizerId: req.user.id,
-        format,
-        startDate,
-        endDate,
-        registrationDeadline,
-        rules,
-        venues,
-        status,
-        runnerPrice,
-        winnerPrice
-    });
-
-
+    // req.body was already cleaned by createTournamentSchema (organizerId / status can't be forged)
+    const tournament = await Tournament.create({ ...req.body, organizerId: req.user.id });
     apiResponse(res, 201, 'Tournament created', tournament);
 });
 
 const getTournament = catchAsync(async (req, res) => {
     const filter = req.query.id
-        ? { _id: req.query.id }
+        ? { _id: req.query.id, organizerId: req.user.id } // an organizer can only open their own here
         : { organizerId: req.user.id };
 
     const tournament = await Tournament.findOne(filter)
         .populate('organizerId', 'name email')
         .populate('venues', 'name city address');
-
-    if (!tournament) {
-        throw new ApiError(404, 'Tournament not found');
-    }
-
+    if (!tournament) throw new ApiError(404, 'Tournament not found');
     apiResponse(res, 200, 'Tournament fetched', tournament);
 });
 
+// allowed status moves (stops e.g. completed -> draft)
+const TRANSITIONS = {
+    draft: ['registration_open', 'upcoming'],
+    registration_open: ['draft', 'upcoming', 'ongoing'],
+    upcoming: ['registration_open', 'ongoing'],
+    ongoing: ['completed'],
+    completed: [],
+};
+
 const updateTournament = catchAsync(async (req, res) => {
-    const { id, ...updates } = req.body;
+    const id = req.params.id || req.body.id; // PATCH /:id (new) or PATCH / with id in body (old UI)
+    const { id: _ignored, ...updates } = req.body;
+    if (!mongoose.isValidObjectId(id)) throw new ApiError(400, 'Valid tournament id is required');
 
-    const filter = id
-        ? { _id: new mongoose.Types.ObjectId(id), organizerId: new mongoose.Types.ObjectId(req.user.id) }
-        : { organizerId: req.user._id };
+    const current = await Tournament.findOne({ _id: id, organizerId: req.user.id });
+    if (!current) throw new ApiError(404, 'Tournament not found');
 
-    const tournament = await Tournament.findOneAndUpdate(filter, updates, {
-        new: true,
-        runValidators: true,
-    });
-
-  
-    apiResponse(res, 200, 'Tournament updated', tournament);
+    if (updates.status && updates.status !== current.status) {
+        if (!(TRANSITIONS[current.status] || []).includes(updates.status)) {
+            throw new ApiError(409, `Cannot move a tournament from ${current.status} to ${updates.status}`);
+        }
+    }
+    current.set(updates);
+    await current.save(); // runs schema validators
+    apiResponse(res, 200, 'Tournament updated', current);
 });
-
 
 const list = catchAsync(async (req, res) => {
     const { status, format, search, page = 1, limit = 10 } = req.query;
@@ -102,6 +80,17 @@ const list = catchAsync(async (req, res) => {
             },
         },
         {
+            $lookup: {
+                from: 'tournamentsquads',
+                let: { tid: '$_id' },
+                pipeline: [
+                    { $match: { $expr: { $eq: ['$tournamentId', '$$tid'] }, approvalStatus: 'approved' } },
+                    { $project: { _id: 1 } },
+                ],
+                as: 'teams',
+            },
+        },
+        {
             $addFields: {
                 venueCount: { $size: '$venues' },
                 teamCount: { $size: { $ifNull: ['$teams', []] } },
@@ -121,6 +110,7 @@ const list = catchAsync(async (req, res) => {
                 winnerPrice: 1,
                 runnerPrice: 1,
                 venues: { name: 1, city: 1, _id: 1 },
+                maxTeams: 1,
                 venueCount: 1,
                 teamCount: 1,
                 createdAt: 1,
@@ -177,13 +167,20 @@ const getById = catchAsync(async (req, res) => {
 
 const deleteTournament = catchAsync(async (req, res) => {
     const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) throw new ApiError(400, 'Invalid tournament id');
 
-    await Tournament.findOneAndDelete({
-        _id: id,
-        organizerId: req.user.id,
-    });
+    const tournament = await Tournament.findOne({ _id: id, organizerId: req.user.id });
+    if (!tournament) throw new ApiError(404, 'Tournament not found');
 
-
+    const [hasMatches, hasEntries] = await Promise.all([
+        Match.exists({ tournamentId: id }),
+        TournamentSquad.exists({ tournamentId: id, approvalStatus: { $in: ['pending', 'approved'] } }),
+    ]);
+    if (hasMatches || hasEntries) {
+        throw new ApiError(409, 'This tournament has team entries or matches. Cancel them first.');
+    }
+    await tournament.deleteOne();
+    await TournamentSquad.deleteMany({ tournamentId: id }); // only withdrawn / rejected entries are left
     apiResponse(res, 200, 'Tournament deleted', { id });
 });
 

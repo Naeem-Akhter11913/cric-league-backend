@@ -3,7 +3,7 @@ module.exports = {
   Organization: require('./organization.model'),
   Player: require('./player.model'),
   Team: require('./team.model'),
-  TeamPlayer: require('./teamPlayer.model'),
+  JoinRequest: require('./joinRequest.model'),
   Tournament: require('./tournament.model'),
   TournamentSquad: require('./tournamentSquad.model'),
   Venue: require('./venue.model'),

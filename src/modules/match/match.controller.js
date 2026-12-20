@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { Match, Tournament, Team, Venue, User, Scorer, Innings, PlayingXI } = require('../../models');
+const { Match, Tournament, TournamentSquad, Team, Venue, User, Scorer, Innings, PlayingXI } = require('../../models');
 const apiResponse = require('../../utils/apiResponse');
 const catchAsync = require('../../utils/catchAsync');
 const { orgIdOf } = require('../../utils/orgId');
@@ -22,7 +22,8 @@ const FORMATS = Object.keys(DEFAULT_OVERS);
 // const ownerScope = (orgId) => ({ tournament: {}, team: {}, venue: {} });
 const ownerScope = (orgId) => ({
   tournament: { organizerId: orgId },
-  team: { managerId: orgId },
+  // teams are no longer owned by the organizer: a team may be used in a match only when
+  // its entry into THAT tournament is approved (checked through TournamentSquad below)
   venue: { createdBy: orgId },
 });
 
@@ -83,7 +84,7 @@ async function validateInput(body, orgId, existing = null) {
   const scope = ownerScope(orgId);
   const [tournament, teamCount, venue, scorer] = await Promise.all([
     Tournament.exists({ _id: tournamentId, ...scope.tournament }),
-    Team.countDocuments({ _id: { $in: [teamA, teamB] }, ...scope.team }),
+    TournamentSquad.countDocuments({ tournamentId, teamId: { $in: [teamA, teamB] }, approvalStatus: 'approved' }),
     venueId ? Venue.exists({ _id: venueId, ...scope.venue }) : true,
     // scorerId ? User.exists({ _id: scorerId, role: 'scorer' }) : true,
     scorerId && scorerId !== asId(existing?.scorerId)
@@ -91,7 +92,7 @@ async function validateInput(body, orgId, existing = null) {
       : true,
   ]);
   if (!tournament) return { error: 'Tournament not found' };
-  if (teamCount !== 2) return { error: 'One or both teams were not found' };
+  if (teamCount !== 2) return { error: 'Both teams must be approved in this tournament' };
   if (!venue) return { error: 'Venue not found' };
   if (!scorer) return { error: 'Scorer not found' };
 
@@ -137,20 +138,31 @@ const options = catchAsync(async (req, res) => {
   const orgId = orgIdOf(req);
   const scope = ownerScope(orgIdOf(req));
 
-  const [tournaments, teams, venues, scorerProfiles] = await Promise.all([
+  const [tournaments, venues, scorerProfiles] = await Promise.all([
     Tournament.find(scope.tournament).select('name format overs').sort({ createdAt: -1 }).limit(200).lean(),
-    Team.find({ ...scope.team, status: { $nin: ['suspended'] } })
-      .select('name logoUrl').sort({ name: 1 }).limit(500).lean(),
     Venue.find(scope.venue).select('name address').sort({ name: 1 }).limit(200).lean(),
-    // was: User.find({ role: 'scorer', status: 'approved' }) — which listed every scorer in the system
+    // was: User.find({ role: 'scorer', status: 'approved' }) - which listed every scorer in the system
     Scorer.find({ organizerId: orgId, status: 'active' }).populate('userId', 'name email').lean(),
   ]);
+
+  // only teams that are APPROVED in one of this organizer's tournaments can be scheduled
+  const entries = await TournamentSquad.find({ tournamentId: { $in: tournaments.map((t) => t._id) }, approvalStatus: 'approved' })
+    .populate({ path: 'teamId', select: 'name logoUrl status', match: { status: 'active' } })
+    .lean();
+  const teamsByTournament = {};
+  const seen = new Map();
+  entries.filter((e) => e.teamId).forEach((e) => {
+    const k = String(e.tournamentId);
+    (teamsByTournament[k] = teamsByTournament[k] || []).push({ _id: e.teamId._id, name: e.teamId.name, logoUrl: e.teamId.logoUrl });
+    seen.set(String(e.teamId._id), { _id: e.teamId._id, name: e.teamId.name, logoUrl: e.teamId.logoUrl });
+  });
+  const teams = [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 
   const scorers = scorerProfiles
     .filter((p) => p.userId)
     .map((p) => ({ _id: p.userId._id, name: p.userId.name, email: p.userId.email }));
 
-  apiResponse(res, 200, 'Options fetched', { tournaments, teams, venues, scorers });
+  apiResponse(res, 200, 'Options fetched', { tournaments, teams, teamsByTournament, venues, scorers });
 });
 
 // GET /matches/stats

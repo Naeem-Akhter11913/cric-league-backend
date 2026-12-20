@@ -12,18 +12,21 @@ const { apiLimiter } = require('./middlewares/rateLimiter.middleware');
 const app = express();
 
 app.use(helmet());
-app.use(cors({ 
-  // origin: env.clientUrl, 
-  origin:'*',
-  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  credentials: true 
-}));
-app.use((req, res, next) => {
-  console.log("METHOD:", req.method);
-  console.log("ORIGIN:", req.headers.origin);
-  next();
-});
-app.use(express.json());
+// Browsers refuse a wildcard origin together with cookies, so list the real front-end URL(s)
+// in CLIENT_URL (comma separated), e.g. CLIENT_URL=http://localhost:5173,https://app.example.com
+const allowedOrigins = String(env.clientUrl).split(',').map((o) => o.trim()).filter(Boolean);
+app.use(
+  cors({
+    origin: (origin, cb) => {
+      console.log('CORS origin:', origin);
+      if (!origin || allowedOrigins.includes(origin)) return cb(null, true); // no origin = Postman / server-to-server
+      cb(new Error('Origin not allowed by CORS'));
+    },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(morgan(env.nodeEnv === 'development' ? 'dev' : 'combined'));

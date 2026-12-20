@@ -1,54 +1,72 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { User } = require('../../models');
+const { User, Player } = require('../../models');
 const env = require('../../config/env');
 const ApiError = require('../../utils/apiError');
+const { ROLES, SELF_REGISTER_ROLES } = require('../../utils/constants');
+
+// Which self-registered roles need a super_admin to approve them before they can log in.
+// Flip organizer to true if you want to vet organizers by hand.
+const NEEDS_APPROVAL = { [ROLES.PLAYER]: false, [ROLES.TEAM]: false, [ROLES.ORGANIZER]: false };
 
 function generateTokens(user) {
-  const accessToken = jwt.sign({ sub: user._id, role: user.role }, env.jwt.accessSecret, {
+  const accessToken = jwt.sign({ sub: String(user._id), role: user.role }, env.jwt.accessSecret, {
     expiresIn: env.jwt.accessExpiresIn,
   });
-  const refreshToken = jwt.sign({ sub: user._id }, env.jwt.refreshSecret, {
+  const refreshToken = jwt.sign({ sub: String(user._id) }, env.jwt.refreshSecret, {
     expiresIn: env.jwt.refreshExpiresIn,
   });
   return { accessToken, refreshToken };
 }
 
-async function register({ name, email, password, phone=null, role }) {
-  const existing = await User.findOne({ email });
-  if (existing) throw new ApiError(409, 'Email already registered');
+const publicUser = (u) => ({ id: u._id, name: u.name, email: u.email, phone: u.phone, role: u.role, status: u.status });
 
-  const passwordHash = await bcrypt.hash(password, 10);
+async function register({ name, email, password, phone, role }) {
+  // defence in depth: even if validation is bypassed, never create privileged roles here
+  if (!SELF_REGISTER_ROLES.includes(role)) throw new ApiError(400, 'Invalid role');
 
-  // Roles that require approval before they can act (organizer, scorer, team_manager)
-  const status = role === 'player' ? 'approved' : 'pending';
+  if (await User.exists({ email })) throw new ApiError(409, 'Email already registered');
 
-  const user = await User.create({ name, email, phone, passwordHash, role, status });
+  const user = await User.create({
+    name,
+    email,
+    phone,
+    role,
+    passwordHash: await bcrypt.hash(password, 10),
+    status: NEEDS_APPROVAL[role] ? 'pending' : 'approved',
+  });
 
-  // const tokens = generateTokens(user);
-  // user.refreshTokens.push(tokens.refreshToken);
-  await user.save();
-
-  return { user };
+  // A player gets an (empty) player profile straight away, so "join a team" works at once.
+  if (role === ROLES.PLAYER) {
+    try {
+      await Player.create({ userId: user._id });
+    } catch (err) {
+      await User.deleteOne({ _id: user._id }); // never leave a player-user without a profile
+      throw err;
+    }
+  }
+  return { user: publicUser(user) };
 }
 
 async function login({ email, password }) {
-  const user = await User.findOne({ email });
-  if (!user) throw new ApiError(401, 'Invalid email or password');
-
-  const match = await bcrypt.compare(password, user.passwordHash);
-  if (!match) throw new ApiError(401, 'Invalid email or password');
-
+  const user = await User.findOne({ email }).select('+passwordHash +refreshTokens');
+  // same message for "no such user" and "wrong password" (no account enumeration)
+  if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+    throw new ApiError(401, 'Invalid email or password');
+  }
   if (user.status === 'suspended') throw new ApiError(403, 'Account suspended');
+  if (user.status === 'pending') throw new ApiError(403, 'Account is waiting for approval');
 
   const tokens = generateTokens(user);
-  user.refreshTokens.push(tokens.refreshToken);
+  // keep only the 5 most recent sessions so the array cannot grow forever
+  user.refreshTokens = [...user.refreshTokens, tokens.refreshToken].slice(-5);
   await user.save();
 
-  return { user, ...tokens };
+  return { user: publicUser(user), ...tokens };
 }
 
 async function refresh(refreshToken) {
+  if (!refreshToken) throw new ApiError(401, 'Refresh token missing');
   let payload;
   try {
     payload = jwt.verify(refreshToken, env.jwt.refreshSecret);
@@ -56,24 +74,21 @@ async function refresh(refreshToken) {
     throw new ApiError(401, 'Invalid or expired refresh token');
   }
 
-  const user = await User.findById(payload.sub);
+  const user = await User.findById(payload.sub).select('+refreshTokens');
   if (!user || !user.refreshTokens.includes(refreshToken)) {
     throw new ApiError(401, 'Refresh token not recognized');
   }
+  if (user.status !== 'approved') throw new ApiError(403, 'Account is not active');
 
-
-  // rotate refresh token
-  user.refreshTokens = user.refreshTokens.filter((t) => t !== refreshToken);
   const tokens = generateTokens(user);
-  user.refreshTokens.push(tokens.refreshToken);
-  const obj = user;
-  const {passwordHash,refreshTokens,...rest} = obj.toObject();
+  user.refreshTokens = user.refreshTokens.filter((t) => t !== refreshToken).concat(tokens.refreshToken).slice(-5);
   await user.save();
 
-  return {tokens,userDetails:rest};
+  return { tokens, userDetails: publicUser(user) };
 }
 
 async function logout(userId, refreshToken) {
+  if (!refreshToken) return;
   await User.updateOne({ _id: userId }, { $pull: { refreshTokens: refreshToken } });
 }
 

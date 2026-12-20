@@ -1,154 +1,111 @@
-const { Team, TeamPlayer, Player, PlayingXI } = require('../../models');
+const mongoose = require('mongoose');
+const { Team, Player, PlayingXI, JoinRequest, TournamentSquad, Match } = require('../../models');
 const catchAsync = require('../../utils/catchAsync');
 const apiResponse = require('../../utils/apiResponse');
 const ApiError = require('../../utils/apiError');
-const { default: mongoose } = require('mongoose');
 
+const ROSTER_POPULATE = {
+  path: 'players',
+  select: 'playerType battingStyle bowlingStyle userId',
+  populate: { path: 'userId', select: 'name avatarUrl' },
+};
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// POST /teams   (role: team)  - the captain creates THEIR team (one per captain)
 const createTeam = catchAsync(async (req, res) => {
-  const team = await Team.create({ ...req.body, managerId: req.user.id });
-  apiResponse(res, 201, 'Team created (pending approval)', team);
+  if (await Team.exists({ managerId: req.user.id })) throw new ApiError(409, 'You already have a team');
+  try {
+    const team = await Team.create({ ...req.body, managerId: req.user.id });
+    apiResponse(res, 201, 'Team created', team);
+  } catch (err) {
+    if (err.code === 11000) throw new ApiError(409, 'A team with this name already exists');
+    throw err;
+  }
+});
+
+// GET /teams/me
+const getMyTeam = catchAsync(async (req, res) => {
+  const team = await Team.findOne({ managerId: req.user.id }).populate(ROSTER_POPULATE).populate('homeVenue', 'name city');
+  if (!team) throw new ApiError(404, 'You have not created a team yet');
+  apiResponse(res, 200, 'Team fetched', team);
+});
+
+// PATCH /teams/me
+const updateMyTeam = catchAsync(async (req, res) => {
+  try {
+    const team = await Team.findOneAndUpdate({ managerId: req.user.id }, { $set: req.body }, { new: true, runValidators: true });
+    if (!team) throw new ApiError(404, 'You have not created a team yet');
+    apiResponse(res, 200, 'Team updated', team);
+  } catch (err) {
+    if (err.code === 11000) throw new ApiError(409, 'A team with this name already exists');
+    throw err;
+  }
+});
+
+// DELETE /teams/me
+const deleteMyTeam = catchAsync(async (req, res) => {
+  const team = await Team.findOne({ managerId: req.user.id });
+  if (!team) throw new ApiError(404, 'You have not created a team yet');
+
+  const [openEntry, openMatch] = await Promise.all([
+    TournamentSquad.exists({ teamId: team._id, approvalStatus: { $in: ['pending', 'approved'] } }),
+    Match.exists({ $or: [{ teamA: team._id }, { teamB: team._id }], status: { $in: ['scheduled', 'toss_done', 'live', 'innings_break'] } }),
+  ]);
+  if (openEntry || openMatch) {
+    throw new ApiError(409, 'Withdraw from your tournaments and finish/cancel your matches before deleting the team');
+  }
+
+  await Player.updateMany({ currentTeam: team._id }, { $set: { currentTeam: null } }); // free the players
+  await Promise.all([
+    PlayingXI.deleteMany({ teamId: team._id }),
+    JoinRequest.updateMany({ teamId: team._id, status: 'pending' }, { $set: { status: 'cancelled', decidedAt: new Date() } }),
+    team.deleteOne(),
+  ]);
+  apiResponse(res, 200, 'Team deleted');
+});
+
+// GET /teams?search=&page=&limit=   (any logged-in user: players browse teams to join)
+const list = catchAsync(async (req, res) => {
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+  const filter = { status: 'active' };
+  if (req.query.search && req.query.search.trim()) filter.name = new RegExp(escapeRegex(req.query.search.trim()), 'i');
+
+  const [rows, total] = await Promise.all([
+    Team.find(filter).select('name logoUrl players homeVenue').sort({ name: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+    Team.countDocuments(filter),
+  ]);
+  const items = rows.map(({ players, ...t }) => ({ ...t, playerCount: (players || []).length }));
+  apiResponse(res, 200, 'Teams fetched', { items, total, page, limit });
 });
 
 const getById = catchAsync(async (req, res) => {
-  const team = await Team.findById(req.params.id);
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(400, 'Invalid team id');
+  const team = await Team.findById(req.params.id).select('-managerId').populate(ROSTER_POPULATE);
   if (!team) throw new ApiError(404, 'Team not found');
   apiResponse(res, 200, 'Team fetched', team);
 });
 
-const list = catchAsync(async (req, res) => {
-  const { page = 1, limit = 20 } = req.query;
-
-  const teams = await Team.aggregate([
-    {
-      $match: {
-        managerId: new mongoose.Types.ObjectId(req.user.id)
-      }
-    },
-    {
-      $sort: { createdAt: -1 }
-    },
-    {
-      $skip: (Number(page) - 1) * Number(limit)
-    },
-    {
-      $limit: Number(limit)
-    },
-
-    // ---- Populate players (Player[]), each Player nested-populated with its User ----
-    {
-      $lookup: {
-        from: 'players',
-        let: { playerIds: '$players' },
-        pipeline: [
-          {
-            $match: {
-              $expr: { $in: ['$_id', '$$playerIds'] }
-            }
-          },
-          {
-            $lookup: {
-              from: 'users',
-              localField: 'userId',
-              foreignField: '_id',
-              as: 'userId',
-              pipeline: [
-                {
-                  $project: {
-                    password: 0,
-                    refreshTokens: 0,
-                    passwordHash: 0
-                  }
-                }
-              ]
-            }
-          },
-          {
-            $unwind: {
-              path: '$userId',
-              preserveNullAndEmptyArrays: true
-            }
-          }
-        ],
-        as: 'players'
-      }
-    }
-  ]);
-
-  apiResponse(res, 200, 'Teams fetched', teams);
-});
-
-const updateTeam = catchAsync(async (req, res) => {
-  const team = await Team.findOne({ _id: req.params.id, managerId: req.user.id });
-  if (!team) throw new ApiError(404, 'Team not found or not owned by you');
-  Object.assign(team, req.body);
-  await team.save();
-  apiResponse(res, 200, 'Team updated', team);
-});
-
-// Register a player (team or outsider) into a team roster
-const addPlayer = catchAsync(async (req, res) => {
-  const { playerId, playerCategory = 'team_player', jerseyNumber, role } = req.body;
-  const team = await Team.findOne({ _id: req.params.id, managerId: req.user.id });
-  if (!team) throw new ApiError(404, 'Team not found or not owned by you');
-
-  const entry = await TeamPlayer.create({
-    teamId: team._id,
-    playerId,
-    playerCategory,
-    jerseyNumber,
-    role,
-  });
-  apiResponse(res, 201, 'Player added to team', entry);
-});
-
-const listPlayers = catchAsync(async (req, res) => {
-  const players = await TeamPlayer.find({ teamId: req.params.id, status: 'active' }).populate(
-    'playerId'
-  );
-  apiResponse(res, 200, 'Team players fetched', players);
-});
-
-const deleteTeam = catchAsync(async (req, res) => {
-  const team = await Team.findOneAndDelete({ _id: req.params.id, managerId: req.user.id });
-  if (!team) return apiResponse(res, 404, 'Team not found');
-  await PlayingXI.deleteMany({ teamId: team._id });
-  apiResponse(res, 200, 'Team deleted');
-});
-
+// GET /teams/stats   (organizer)
 const stats = catchAsync(async (req, res) => {
-  const filter = {}; // if teams belong to one organizer: { createdBy: req.user._id }
-
-  const [byStatus, playerIds, tournamentIds, largest, totalPlayingXIs] = await Promise.all([
+  const [byStatus, entered, largest] = await Promise.all([
+    Team.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+    TournamentSquad.distinct('teamId', { approvalStatus: 'approved' }),
     Team.aggregate([
-      { $match: filter },
-      { $group: { _id: { $toLower: { $ifNull: ['$status', ''] } }, count: { $sum: 1 } } },
-    ]),
-    Team.distinct('players', filter),       // distinct players across all squads
-    Team.distinct('tournament', filter),    // distinct tournaments
-    Team.aggregate([
-      { $match: filter },
       { $project: { name: 1, playerCount: { $size: { $ifNull: ['$players', []] } } } },
       { $sort: { playerCount: -1, name: 1 } },
       { $limit: 1 },
     ]),
-    PlayingXI.countDocuments(),             // scope this too if you scope teams
   ]);
-
   const c = Object.fromEntries(byStatus.map((s) => [s._id, s.count]));
-
   apiResponse(res, 200, 'Team stats', {
-    totalTeams: byStatus.reduce((sum, s) => sum + s.count, 0),
+    totalTeams: byStatus.reduce((n, s) => n + s.count, 0),
     activeTeams: c.active || 0,
     inactiveTeams: c.inactive || 0,
     blockedTeams: c.blocked || 0,
-    totalPlayers: playerIds.length,
-    tournamentsPlayed: tournamentIds.filter(Boolean).length,
-    totalPlayingXIs,
-    largestSquad: largest[0]
-      ? { _id: largest[0]._id, name: largest[0].name, playerCount: largest[0].playerCount }
-      : null,
+    teamsInTournaments: entered.length,
+    largestSquad: largest[0] || null,
   });
 });
-// router.delete('/teams/:id', auth, authorize('organizer'), remove);
 
-module.exports = { createTeam, getById, list, updateTeam, addPlayer, listPlayers, deleteTeam, stats };
+module.exports = { createTeam, getMyTeam, updateMyTeam, deleteMyTeam, list, getById, stats };

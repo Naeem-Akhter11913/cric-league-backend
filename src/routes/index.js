@@ -5,6 +5,7 @@ const router = express.Router();
 router.use('/auth', require('../modules/auth/auth.routes'));
 router.use('/players', require('../modules/player/player.routes'));
 router.use('/teams', require('../modules/team/team.routes'));
+router.use('/membership', require('../modules/membership/membership.routes')); // player -> team join requests
 
 // Remaining modules follow the same pattern once fleshed out:
 router.use('/tournaments', require('../modules/tournament/tournament.routes'));

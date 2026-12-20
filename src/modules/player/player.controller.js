@@ -1,54 +1,71 @@
+const mongoose = require('mongoose');
 const { Player, User } = require('../../models');
 const catchAsync = require('../../utils/catchAsync');
 const apiResponse = require('../../utils/apiResponse');
 const ApiError = require('../../utils/apiError');
 
-// Create/complete a player profile for the logged-in user
-const createProfile = catchAsync(async (req, res) => {
-  const existing = await Player.findOne({ userId: req.user.id });
-  if (existing) throw new ApiError(409, 'Player profile already exists');
-
-  const player = await Player.create({ userId: req.user.id, ...req.body });
-  apiResponse(res, 201, 'Player profile created', player);
-});
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const getMyProfile = catchAsync(async (req, res) => {
-  const player = await Player.findOne({ userId: req.user.id }).populate('userId', 'name email');
+  const player = await Player.findOne({ userId: req.user.id })
+    .populate('userId', 'name email phone avatarUrl')
+    .populate('currentTeam', 'name logoUrl');
   if (!player) throw new ApiError(404, 'Player profile not found');
   apiResponse(res, 200, 'Player profile fetched', player);
 });
 
-const getById = catchAsync(async (req, res) => {
-  const player = await Player.findById(req.params.id).populate('userId', 'name email');
-  if (!player) throw new ApiError(404, 'Player not found');
-  apiResponse(res, 200, 'Player fetched', player);
-});
-
-const list = catchAsync(async (req, res) => {
-  const { page = 1, limit = 20 } = req.query;
-  // In future getting organization might have to write in different controller
-  const players = await Player.find(
-    { role: 'player' },
-  ).populate('userId',"name email phone role status")
-    .skip((page - 1) * limit)
-    .limit(Number(limit));
-  apiResponse(res, 200, 'Players fetched', players);
-});
-
-
+// the profile is created at registration, so this only ever UPDATES (no upsert, no strict:false)
 const updateMyProfile = catchAsync(async (req, res) => {
-
   const player = await Player.findOneAndUpdate(
     { userId: req.user.id },
     { $set: req.body },
-    {
-      new: true,
-      strict: false,
-      upsert: true
-    }
+    { new: true, runValidators: true }
   );
   if (!player) throw new ApiError(404, 'Player profile not found');
   apiResponse(res, 200, 'Player profile updated', player);
 });
 
-module.exports = { createProfile, getMyProfile, getById, list, updateMyProfile };
+const getById = catchAsync(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(400, 'Invalid player id');
+  const player = await Player.findById(req.params.id)
+    .select('-forPlayer')
+    .populate('userId', 'name avatarUrl')
+    .populate('currentTeam', 'name logoUrl');
+  if (!player) throw new ApiError(404, 'Player not found');
+  apiResponse(res, 200, 'Player fetched', player);
+});
+
+// GET /players?available=true&playerType=bowler&search=ali&page=1&limit=20
+// Captains use it to find free agents; contact details are not exposed.
+const list = catchAsync(async (req, res) => {
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+  const { available, playerType, search } = req.query;
+
+  const filter = { status: 'active' };
+  if (available === 'true') {
+    filter.currentTeam = null;
+    filter.availability = 'Available';
+  }
+  if (playerType) filter.playerType = playerType;
+  if (search && search.trim()) {
+    const rx = new RegExp(escapeRegex(search.trim()), 'i');
+    const users = await User.find({ role: 'player', name: rx }).select('_id').lean();
+    filter.userId = { $in: users.map((u) => u._id) };
+  }
+
+  const [items, total] = await Promise.all([
+    Player.find(filter)
+      .select('-forPlayer')
+      .populate('userId', 'name avatarUrl')
+      .populate('currentTeam', 'name logoUrl')
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Player.countDocuments(filter),
+  ]);
+  apiResponse(res, 200, 'Players fetched', { items, total, page, limit });
+});
+
+module.exports = { getMyProfile, updateMyProfile, getById, list };
