@@ -71,6 +71,9 @@ const matchSchema = new Schema(
     },
     currentInningsId: { type: Schema.Types.ObjectId, ref: 'Innings' },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+
+    umpires: [{ type: String, trim: true }],
+    tvUmpire: { type: String, trim: true },
   },
   { timestamps: true }
 );
