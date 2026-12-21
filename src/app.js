@@ -18,7 +18,6 @@ const allowedOrigins = String(env.clientUrl).split(',').map((o) => o.trim()).fil
 app.use(
   cors({
     origin: (origin, cb) => {
-      console.log('CORS origin:', origin);
       if (!origin || allowedOrigins.includes(origin)) return cb(null, true); // no origin = Postman / server-to-server
       cb(new Error('Origin not allowed by CORS'));
     },

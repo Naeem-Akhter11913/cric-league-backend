@@ -28,7 +28,7 @@ const updateMyProfile = catchAsync(async (req, res) => {
 const getById = catchAsync(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(400, 'Invalid player id');
   const player = await Player.findById(req.params.id)
-    .select('-forPlayer')
+    .select('-forPlayer -personalInfo.dob')
     .populate('userId', 'name avatarUrl')
     .populate('currentTeam', 'name logoUrl');
   if (!player) throw new ApiError(404, 'Player not found');
@@ -56,7 +56,7 @@ const list = catchAsync(async (req, res) => {
 
   const [items, total] = await Promise.all([
     Player.find(filter)
-      .select('-forPlayer')
+      .select('-forPlayer -personalInfo.dob')
       .populate('userId', 'name avatarUrl')
       .populate('currentTeam', 'name logoUrl')
       .sort({ createdAt: -1 })
