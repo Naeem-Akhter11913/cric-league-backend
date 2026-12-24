@@ -6,7 +6,8 @@ const playerSchema = new Schema(
     // The team the player is in right now (null = free agent). One team at a time.
     currentTeam: { type: Schema.Types.ObjectId, ref: 'Team', default: null, index: true },
     // legacy: set when an organizer created the player by e-mail (organizer module)
-    forPlayer: { type: Schema.Types.ObjectId, ref: 'User', required: false },
+    // The GROUP the player belongs to = the user id of ONE captain or organizer (null = outsider).
+    forPlayer: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     personalInfo: { dob: Date, gender: String, city: String, country: String },
     battingStyle: { type: String, enum: ['right_hand', 'left_hand'] },
     bowlingStyle: { type: String },

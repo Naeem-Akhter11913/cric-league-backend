@@ -4,6 +4,7 @@ module.exports = {
   Player: require('./player.model'),
   Team: require('./team.model'),
   JoinRequest: require('./joinRequest.model'),
+  GroupRequest: require('./groupRequest.model'),
   Tournament: require('./tournament.model'),
   TournamentSquad: require('./tournamentSquad.model'),
   Venue: require('./venue.model'),
