@@ -33,7 +33,8 @@ const list = catchAsync(async (req, res) => {
 });
 
 const getAllVenues = catchAsync(async (req,res) => {
-  const venueList = await Venue.find();
+  // const venueList = await Venue.find();
+  const venueList = await Venue.find({ createdBy: req.user.id });
   const mappedVenues = venueList.map(item => ({id: item._id, name: item.name}))
   apiResponse(res, 200, 'Venues fetched successfully', mappedVenues)
 })

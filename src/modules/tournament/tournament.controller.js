@@ -360,7 +360,8 @@ const getById = catchAsync(async (req, res) => {
 
     const tournament = await Tournament.findById(id)
         .populate('organizerId', 'name email')
-        .populate('venues', 'name city');
+        // .populate('venues', 'name city');
+        .populate('organizerId', 'name')
 
     if (!tournament) throw new ApiError(404, 'Tournament not found');
 

@@ -7,7 +7,7 @@ router.use('/players', require('../modules/player/player.routes'));
 router.use('/teams', require('../modules/team/team.routes'));
 router.use('/membership', require('../modules/membership/membership.routes')); // player -> team join requests
 router.use('/groups', require('../modules/group/group.routes'));   // NEW: captain / organizer groups
-
+router.use('/public', require('../modules/public/public.routes'));   // NO login: live + finished scores only
 // Remaining modules follow the same pattern once fleshed out:
 router.use('/tournaments', require('../modules/tournament/tournament.routes'));
 router.use('/matches', require('../modules/match/match.routes'));

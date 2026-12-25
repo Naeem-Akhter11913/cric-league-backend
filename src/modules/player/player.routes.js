@@ -12,6 +12,8 @@ const router = express.Router();
 router.get('/me', authenticate, authorize(ROLES.PLAYER), controller.getMyProfile);
 router.patch('/me', authenticate, authorize(ROLES.PLAYER), validate(updateProfileSchema), controller.updateMyProfile);
 
+
+
 // captain / organizer: browse players (e.g. ?available=true for free agents)
 router.get('/', authenticate, authorize(ROLES.TEAM, ROLES.ORGANIZER), controller.list);
 router.get('/:id', authenticate, controller.getById);

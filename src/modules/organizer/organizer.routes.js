@@ -17,5 +17,6 @@ router.get('/players/stats', authenticate, authorize(ROLES.ORGANIZER), controlle
 router.get('/players', authenticate, authorize(ROLES.ORGANIZER), controller.listPlayers);
 router.post('/players', authenticate, authorize(ROLES.ORGANIZER), controller.createPlayer);
 router.delete('/players/:id', authenticate, authorize(ROLES.ORGANIZER), controller.removePlayer);
+router.get('/', authenticate, authorize(ROLES.SUPER_ADMIN), controller.list);
 
 module.exports = router;

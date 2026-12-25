@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { Match, Tournament, TournamentSquad, Team, Venue, User, Scorer, Innings, PlayingXI } = require('../../models');
+const { Match, Tournament, TournamentSquad, Team, Player, Venue, User, Scorer, Innings, PlayingXI } = require('../../models');
 const apiResponse = require('../../utils/apiResponse');
 const catchAsync = require('../../utils/catchAsync');
 const { orgIdOf } = require('../../utils/orgId');
@@ -97,7 +97,7 @@ async function validateInput(body, orgId, existing = null) {
   // a player can be in only one team per date (and never in both teams of the same match)
   const playerClash = await checkMatchPlayers({ tournamentId, teamA, teamB, scheduledAt, excludeMatchId: existing?._id });
   if (playerClash) return { error: playerClash, status: 409 };
-  
+
   if (!venue) return { error: 'Venue not found' };
   if (!scorer) return { error: 'Scorer not found' };
 
@@ -317,4 +317,68 @@ const cancel = catchAsync(async (req, res) => {
   apiResponse(res, 200, 'Match cancelled');
 });
 
-module.exports = { options, stats, list, create, update, cancel };
+const visible = catchAsync(async (req, res) => {
+  const group = GROUPS[req.query.group] ? req.query.group : 'upcoming';
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
+
+  let filter;
+  let me = null;
+  if (req.user.role === 'organizer') {
+    filter = { createdBy: req.user.id };
+  } else {
+    let ownerId = req.user.id; // captain: his own teams
+    if (req.user.role === 'player') {
+      me = await Player.findOne({ userId: req.user.id }).select('forPlayer').lean();
+      ownerId = me?.forPlayer || null; // outsider: no group, no teams
+    }
+    const teamIds = ownerId ? await Team.find({ managerId: ownerId }).distinct('_id') : [];
+    filter = { $or: [{ teamA: { $in: teamIds } }, { teamB: { $in: teamIds } }] }; // empty list matches nothing
+  }
+  filter.status = { $in: GROUPS[group] };
+
+  const [rows, total] = await Promise.all([
+    Match.find(filter)
+      .select('tournamentId teamA teamB venueId format overs scheduledAt status result matchNumber')
+      .populate('teamA teamB', 'name logoUrl')
+      .populate('tournamentId', 'name')
+      .populate('venueId', 'name')
+      .populate('result.winner', 'name')
+      .sort({ scheduledAt: group === 'upcoming' ? 1 : -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    Match.countDocuments(filter),
+  ]);
+
+  // for a player: is he in the squad of one of the two teams?
+  let squadKeys = new Set();
+  if (me) {
+    const playerId = (await Player.findOne({ userId: req.user.id }).select('_id').lean())?._id;
+    const entries = await TournamentSquad.find({
+      approvalStatus: 'approved',
+      players: playerId,
+      tournamentId: { $in: rows.map((m) => m.tournamentId?._id) },
+    }).select('tournamentId teamId').lean();
+    squadKeys = new Set(entries.map((e) => `${e.tournamentId}:${e.teamId}`));
+  }
+
+  const items = rows.map((m) => ({
+    _id: m._id,
+    status: m.status,
+    format: m.format,
+    overs: m.overs,
+    matchNumber: m.matchNumber,
+    scheduledAt: m.scheduledAt,
+    tournament: m.tournamentId?.name,
+    venue: m.venueId?.name,
+    teamA: m.teamA && { _id: m.teamA._id, name: m.teamA.name, logoUrl: m.teamA.logoUrl },
+    teamB: m.teamB && { _id: m.teamB._id, name: m.teamB.name, logoUrl: m.teamB.logoUrl },
+    result: m.status === 'completed' ? { summary: m.result?.summary, margin: m.result?.margin, winner: m.result?.winner?.name } : null,
+    ...(me && { inSquad: squadKeys.has(`${m.tournamentId?._id}:${m.teamA?._id}`) || squadKeys.has(`${m.tournamentId?._id}:${m.teamB?._id}`) }),
+  }));
+  apiResponse(res, 200, 'Matches', { items, total, page, limit });
+});
+
+// module.exports = { options, stats, list, create, update, cancel };
+module.exports = { options, stats, list, create, update, cancel, visible };

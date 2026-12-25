@@ -15,4 +15,7 @@ router.delete('/:venueId', authenticate, authorize([ROLES.ORGANIZER]), controlle
 // router.post('/:id/players', authenticate, authorize([ROLES.TEAM_MANAGER]), controller.addPlayer);
 // router.get('/:id/players', controller.listPlayers);
 
+router.get('/', authenticate, authorize([ROLES.ORGANIZER]), controller.list);
+router.get('/all', authenticate, authorize([ROLES.ORGANIZER]), controller.getAllVenues);
+
 module.exports = router;
