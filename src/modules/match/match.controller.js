@@ -5,6 +5,7 @@ const catchAsync = require('../../utils/catchAsync');
 const { orgIdOf } = require('../../utils/orgId');
 const { snapshotXIs } = require('../scoring/scoring.service');
 const { registerMatchTeams } = require('../scoring/stats.service');
+const { checkMatchPlayers } = require('../schedule/schedule.service');
 
 const objectId = (id) => new mongoose.Types.ObjectId(id);
 const GROUPS = {
@@ -93,6 +94,10 @@ async function validateInput(body, orgId, existing = null) {
   ]);
   if (!tournament) return { error: 'Tournament not found' };
   if (teamCount !== 2) return { error: 'Both teams must be approved in this tournament' };
+  // a player can be in only one team per date (and never in both teams of the same match)
+  const playerClash = await checkMatchPlayers({ tournamentId, teamA, teamB, scheduledAt, excludeMatchId: existing?._id });
+  if (playerClash) return { error: playerClash, status: 409 };
+  
   if (!venue) return { error: 'Venue not found' };
   if (!scorer) return { error: 'Scorer not found' };
 

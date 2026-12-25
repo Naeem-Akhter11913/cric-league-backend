@@ -1,25 +1,24 @@
 const express = require('express');
-const controller = require('./team.controller');
+const c = require('./team.controller');
 const authenticate = require('../../middlewares/auth.middleware');
 const authorize = require('../../middlewares/rbac.middleware');
 const validate = require('../../middlewares/validate.middleware');
-const { createTeamSchema, updateTeamSchema } = require('./team.validation');
+const v = require('./team.validation');
 const { ROLES } = require('../../utils/constants');
 
 const router = express.Router();
 router.use(authenticate);
 
-// captain (static paths FIRST - otherwise '/:id' swallows 'me' and 'stats')
-router.post('/', authorize(ROLES.TEAM), validate(createTeamSchema), controller.createTeam);
-router.get('/me', authorize(ROLES.TEAM), controller.getMyTeam);
-router.patch('/me', authorize(ROLES.TEAM), validate(updateTeamSchema), controller.updateMyTeam);
-router.delete('/me', authorize(ROLES.TEAM), controller.deleteMyTeam);
+const OWNER = authorize(ROLES.TEAM, ROLES.ORGANIZER); // captain or organizer
 
-// organizer
-router.get('/stats', authorize(ROLES.ORGANIZER), controller.stats);
+// static paths first
+router.get('/stats', authorize(ROLES.ORGANIZER), c.stats);
+router.get('/', c.list);                                              // only the teams I may see
+router.post('/', OWNER, validate(v.createTeamSchema), c.createTeam);
 
-// everyone logged in
-router.get('/', controller.list);
-router.get('/:id', controller.getById);
+router.get('/:id', validate(v.idParam), c.getById);
+router.patch('/:id', OWNER, validate(v.updateTeamSchema), c.updateTeam);
+router.put('/:id/players', OWNER, validate(v.setPlayersSchema), c.setPlayers);
+router.delete('/:id', OWNER, validate(v.idParam), c.deleteTeam);
 
 module.exports = router;

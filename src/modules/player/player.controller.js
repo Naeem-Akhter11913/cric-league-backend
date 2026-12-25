@@ -9,7 +9,8 @@ const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const getMyProfile = catchAsync(async (req, res) => {
   const player = await Player.findOne({ userId: req.user.id })
     .populate('userId', 'name email phone avatarUrl')
-    .populate('currentTeam', 'name logoUrl');
+    // .populate('currentTeam', 'name logoUrl');
+    .populate('forPlayer', 'name role')
   if (!player) throw new ApiError(404, 'Player profile not found');
   apiResponse(res, 200, 'Player profile fetched', player);
 });
@@ -30,7 +31,8 @@ const getById = catchAsync(async (req, res) => {
   const player = await Player.findById(req.params.id)
     .select('-forPlayer -personalInfo.dob')
     .populate('userId', 'name avatarUrl')
-    .populate('currentTeam', 'name logoUrl');
+    // .populate('currentTeam', 'name logoUrl');
+    .populate('forPlayer', 'name role')
   if (!player) throw new ApiError(404, 'Player not found');
   apiResponse(res, 200, 'Player fetched', player);
 });
@@ -44,7 +46,8 @@ const list = catchAsync(async (req, res) => {
 
   const filter = { status: 'active' };
   if (available === 'true') {
-    filter.currentTeam = null;
+    // filter.currentTeam = null;
+    filter.forPlayer = null;
     filter.availability = 'Available';
   }
   if (playerType) filter.playerType = playerType;
@@ -58,7 +61,8 @@ const list = catchAsync(async (req, res) => {
     Player.find(filter)
       .select('-forPlayer -personalInfo.dob')
       .populate('userId', 'name avatarUrl')
-      .populate('currentTeam', 'name logoUrl')
+      // .populate('currentTeam', 'name logoUrl')
+      .populate('forPlayer', 'name role')
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)

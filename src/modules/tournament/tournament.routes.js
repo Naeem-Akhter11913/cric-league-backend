@@ -46,7 +46,8 @@ const { ROLES } = require('../../utils/constants');
 const router = express.Router();
 router.use(authenticate);
 const ORG = authorize(ROLES.ORGANIZER);
-const TEAM = authorize(ROLES.TEAM);
+// const TEAM = authorize(ROLES.TEAM);
+const TEAM = authorize(ROLES.TEAM, ROLES.ORGANIZER);
 
 // ---- static paths first
 router.get('/', controller.list);
@@ -62,6 +63,7 @@ router.delete('/:id', ORG, controller.deleteTournament);
 
 // ---- team entry flow
 router.post('/:id/register', TEAM, validate(v.registerTeamSchema), reg.registerMyTeam);
+router.delete('/:id/register', TEAM, validate(v.withdrawSchema), reg.withdrawMyTeam);
 router.delete('/:id/register', TEAM, validate(v.idParam), reg.withdrawMyTeam);
 router.get('/:id/registrations', ORG, validate(v.idParam), reg.listRegistrations);
 router.patch('/:id/registrations/:entryId', ORG, validate(v.reviewSchema), reg.reviewRegistration);

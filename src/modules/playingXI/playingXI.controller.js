@@ -8,14 +8,15 @@ const MAX_SUBS = 4;
 // Which teams may this user touch?
 //  team      -> only the team they captain
 //  organizer -> teams with an APPROVED entry in one of their tournaments
+// Which teams may this user touch?
+//  captain   -> all teams they own
+//  organizer -> all teams they own + teams with an APPROVED entry in one of their tournaments
 async function allowedTeamIds(user) {
-    if (user.role === 'team') {
-        const t = await Team.findOne({ managerId: user.id }).select('_id').lean();
-        return t ? [String(t._id)] : [];
-    }
+    const own = await Team.find({ managerId: user.id }).distinct('_id');
+    if (user.role !== 'organizer') return own.map(String);
     const tIds = await Tournament.find({ organizerId: user.id }).distinct('_id');
-    const ids = await TournamentSquad.find({ tournamentId: { $in: tIds }, approvalStatus: 'approved' }).distinct('teamId');
-    return ids.map(String);
+    const entered = await TournamentSquad.find({ tournamentId: { $in: tIds }, approvalStatus: 'approved' }).distinct('teamId');
+    return [...new Set([...own, ...entered].map(String))];
 }
 const canUse = async (user, teamId) => mongoose.isValidObjectId(teamId) && (await allowedTeamIds(user)).includes(String(teamId));
 
