@@ -437,7 +437,7 @@ async function recordBall(match, userId, body) {
     return settle(match, innings);
 }
 
-async function undoLastBall(match) {
+async function undoLastBall(match,userId) { 
     if (!['live', 'innings_break', 'completed'].includes(match.status)) {
         throw new ApiError(409, 'There is nothing to undo yet');
     }

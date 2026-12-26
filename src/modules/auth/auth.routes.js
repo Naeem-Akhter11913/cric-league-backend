@@ -11,5 +11,6 @@ router.post('/register', authLimiter, validate(registerSchema), controller.regis
 router.post('/login', authLimiter, validate(loginSchema), controller.login);
 router.post('/refresh', authLimiter, controller.refresh);
 router.post('/logout', authenticate, controller.logout);
+router.post('/internal-player', authenticate, controller.createPlayer);
 
 module.exports = router;

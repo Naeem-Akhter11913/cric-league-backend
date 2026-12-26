@@ -9,9 +9,9 @@ const playerSchema = new Schema(
     // The GROUP the player belongs to = the user id of ONE captain or organizer (null = outsider).
     forPlayer: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     personalInfo: { dob: Date, gender: String, city: String, country: String },
-    battingStyle: { type: String, enum: ['right_hand', 'left_hand'] },
+    battingStyle: { type: String, enum: ['right_hand', 'left_hand'], default:"left_hand" },
     bowlingStyle: { type: String },
-    playerType: { type: String, enum: ['batter', 'bowler', 'all_rounder', 'wicket_keeper'] },
+    playerType: { type: String, enum: ['batter', 'bowler', 'all_rounder', 'wicket_keeper'], default: 'batter' },
     isWicketKeeper: { type: Boolean, default: false },
     verified: { type: Boolean, default: false },
     status: { type: String, enum: ['active', 'suspended'], default: 'active' },

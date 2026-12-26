@@ -88,8 +88,7 @@ const recordBall = catchAsync(async (req, res) => {
 });
 
 const undo = catchAsync(async (req, res) => {
-  const match = await getMatch(req);
-  // await svc.undoLastBall(match);
+  const match = await getMatch(req); 
   await svc.undoLastBall(match, req.user.id);
   const data = await svc.buildState(match._id);
   if (data.current) {

@@ -4,6 +4,7 @@ const { User, Player } = require('../../models');
 const env = require('../../config/env');
 const ApiError = require('../../utils/apiError');
 const { ROLES, SELF_REGISTER_ROLES } = require('../../utils/constants');
+const { default: mongoose } = require('mongoose');
 
 // Which self-registered roles need a super_admin to approve them before they can log in.
 // Flip organizer to true if you want to vet organizers by hand.
@@ -92,4 +93,70 @@ async function logout(userId, refreshToken) {
   await User.updateOne({ _id: userId }, { $pull: { refreshTokens: refreshToken } });
 }
 
-module.exports = { register, login, refresh, logout, generateTokens };
+
+
+const createPlayer = async ({ name, email, forPlayer }) => {
+  const session = await mongoose.startSession();
+
+  try {
+    session.startTransaction();
+
+    // 1. Check if email already exists
+    const existingUser = await User.findOne({
+      email: email.toLowerCase().trim(),
+    }).session(session);
+
+    if (existingUser) {
+      throw new Error('Email is already registered');
+    }
+
+    // 2. Default password
+    const password = '12345678';
+    const passwordHash = await bcrypt.hash(password, 10);
+
+    // 3. Create User
+    const [user] = await User.create(
+      [
+        {
+          name,
+          email,
+          passwordHash,
+          role: 'player',
+        },
+      ],
+      { session }
+    );
+
+    // 4. Create Player profile
+    const [player] = await Player.create(
+      [
+        {
+          userId: user._id,
+          forPlayer: forPlayer || null,
+        },
+      ],
+      { session }
+    );
+
+    await session.commitTransaction();
+
+    return {
+      user,
+      player,
+    };
+  } catch (error) {
+    await session.abortTransaction();
+
+    // Handle duplicate email error (MongoDB)
+    if (error.code === 11000) {
+      throw new Error('Email is already registered');
+    }
+
+    throw error;
+  } finally {
+    await session.endSession();
+  }
+};
+
+
+module.exports = { register, login, refresh, logout, generateTokens,createPlayer };

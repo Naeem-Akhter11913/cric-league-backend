@@ -39,4 +39,28 @@ const logout = catchAsync(async (req, res) => {
   apiResponse(res, 200, 'Logged out successfully');
 });
 
-module.exports = { register, login, refresh, logout };
+
+const createPlayer = catchAsync(async (req, res) => {
+  const { name, email } = req.body;
+
+  // return apiResponse(
+  //   res,
+  //   201,
+  //   'Player created successfully',
+  //   {name, email,info:req.user._id}
+  // );
+  const player = await authService.createPlayer({
+    name,
+    email,
+    forPlayer:req.user?._id || req.user?._id,
+  });
+
+  return apiResponse(
+    res,
+    201,
+    'Player created successfully',
+    player
+  );
+});
+
+module.exports = { register, login, refresh, logout, createPlayer };
