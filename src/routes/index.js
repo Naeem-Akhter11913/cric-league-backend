@@ -22,5 +22,6 @@ router.use('/organizer', require('../modules/organizer/organizer.routes'));
 router.use('/playing', require('../modules/playingXI/playingXI.routes'));
 router.use('/statistics', require('../modules/statistics/statistics.routes'));
 router.get('/health', (req, res) => res.json({ success: true, message: 'API is healthy' }));
+router.use('/public', require('../modules/public/public.routes'));
 
 module.exports = router;
