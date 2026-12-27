@@ -70,7 +70,16 @@ const matchSchema = new Schema(
       summary: { type: String },                          // "4/18 (4 Overs)"
     },
     currentInningsId: { type: Schema.Types.ObjectId, ref: 'Innings' },
+
+    
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+     umpires: {
+      type: [{ type: String, trim: true, maxlength: 60 }],
+      default: [],
+      validate: [(v) => v.length <= 3, 'A match can have at most 3 umpires'],
+    },
+    tvUmpire: { type: String, trim: true, maxlength: 60 },
+    matchReferee: { type: String, trim: true, maxlength: 60 },
   },
   { timestamps: true }
 );

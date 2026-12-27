@@ -60,6 +60,7 @@ async function validateInput(body, orgId, existing = null) {
 
   if (!tournamentId) return { error: 'Tournament is required' };
   if (!teamA || !teamB) return { error: 'Both teams are required' };
+  if (!scorerId) return { error: 'Assign a scorer to this match. The scorer starts and runs the scoring.' };
   const ids = [tournamentId, teamA, teamB, venueId, scorerId].filter(Boolean);
   if (!ids.every((id) => mongoose.isValidObjectId(id))) return { error: 'Invalid id in request' };
   if (teamA === teamB) return { error: 'Team A and Team B must be different' };
@@ -288,7 +289,6 @@ const create = catchAsync(async (req, res) => {
 
 // PATCH /matches/:id: only before the match has started
 const update = catchAsync(async (req, res) => {
-  console.log(req)
   const match = await findMine(req);
   if (!match) return apiResponse(res, 404, 'Match not found');
   if (match.status !== 'scheduled') {
@@ -380,5 +380,74 @@ const visible = catchAsync(async (req, res) => {
   apiResponse(res, 200, 'Matches', { items, total, page, limit });
 });
 
+/* PATCH /matches/:id/officials   { scorerId?: id, umpires?: [name, name], tvUmpire?: name, matchReferee?: name }
+   Works until the match is over, so the officials of a LIVE match can still be changed.
+   Nobody can hold two roles in one match, or work two overlapping matches of this organizer. */
+const setOfficials = catchAsync(async (req, res) => {
+  const orgId = orgIdOf(req);
+  const match = await findMine(req);
+  if (!match) return apiResponse(res, 404, 'Match not found');
+  if (![...GROUPS.upcoming, ...GROUPS.live].includes(match.status)) {
+    return apiResponse(res, 400, 'Officials can only be changed before the match ends');
+  }
+
+  const body = req.body || {};
+  const has = (k) => body[k] !== undefined;
+  const clean = (v) => String(v || '').trim().slice(0, 60);
+  const next = {};
+
+  if (has('scorerId')) {
+    const id = body.scorerId ? String(body.scorerId) : null;
+    if (!id) return apiResponse(res, 400, 'A match must have a scorer. Pick another scorer instead of removing him.');
+    if (!mongoose.isValidObjectId(id)) return apiResponse(res, 400, 'Invalid scorer');
+    if (!(await Scorer.exists({ userId: id, organizerId: orgId, status: 'active' }))) {
+      return apiResponse(res, 404, 'Scorer not found');
+    }
+    next.scorerId = id;
+  }
+  if (has('umpires')) {
+    const list = (Array.isArray(body.umpires) ? body.umpires : String(body.umpires || '').split(',')).map(clean).filter(Boolean);
+    if (list.length > 3) return apiResponse(res, 400, 'A match can have at most 3 umpires');
+    next.umpires = list;
+  }
+  if (has('tvUmpire')) next.tvUmpire = clean(body.tvUmpire);
+  if (has('matchReferee')) next.matchReferee = clean(body.matchReferee);
+
+  // the same person cannot be listed twice in this match
+  const people = [
+    ...(next.umpires !== undefined ? next.umpires : match.umpires || []),
+    next.tvUmpire !== undefined ? next.tvUmpire : match.tvUmpire,
+    next.matchReferee !== undefined ? next.matchReferee : match.matchReferee,
+  ].filter(Boolean);
+  const lower = people.map((n) => n.toLowerCase());
+  if (new Set(lower).size !== lower.length) return apiResponse(res, 400, 'The same person is listed twice in this match');
+
+  // nobody can work two matches at the same time
+  const scorer = next.scorerId !== undefined ? next.scorerId : match.scorerId ? String(match.scorerId) : null;
+  const windowMs = WINDOW_HOURS[match.format] * 3600 * 1000;
+  const when = new Date(match.scheduledAt).getTime();
+  const others = await Match.find({
+    createdBy: orgId,
+    _id: { $ne: match._id },
+    status: { $in: [...GROUPS.upcoming, ...GROUPS.live] },
+    scheduledAt: { $gt: new Date(when - windowMs), $lt: new Date(when + windowMs) },
+  }).select('scorerId umpires tvUmpire matchReferee teamA teamB').populate('teamA teamB', 'name').lean();
+
+  for (const o of others) {
+    const label = `${o.teamA?.name} vs ${o.teamB?.name}`;
+    if (scorer && String(o.scorerId) === scorer) {
+      return apiResponse(res, 409, `This scorer is already assigned to ${label} around that time`);
+    }
+    const busy = new Set([...(o.umpires || []), o.tvUmpire, o.matchReferee].filter(Boolean).map((n) => n.toLowerCase()));
+    const clash = people.find((n) => busy.has(n.toLowerCase()));
+    if (clash) return apiResponse(res, 409, `${clash} is already assigned to ${label} around that time`);
+  }
+
+  Object.assign(match, next);
+  await match.save();
+  const populated = await Match.findById(match._id).populate(POPULATE).lean();
+  apiResponse(res, 200, 'Officials updated', populated);
+});
+
 // module.exports = { options, stats, list, create, update, cancel };
-module.exports = { options, stats, list, create, update, cancel, visible };
+module.exports = { options, stats, list, create, update, cancel, visible, setOfficials };

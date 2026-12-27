@@ -65,29 +65,6 @@ async function loadScorers(orgId) {
       rating: ratingOf(accuracy),
     };
   });
-  // return rows.map((p) => {
-  //   const key = String(p.userId._id);
-  //   const b = ballMap.get(key);
-  //   const ballsRecorded = b?.total || 0;
-  //   const accuracy =
-  //     ballsRecorded >= MIN_BALLS_FOR_RATING
-  //       ? Math.round((1 - b.corrected / b.total) * 1000) / 10
-  //       : null;
-  //   return {
-  //     _id: p._id,
-  //     userId: p.userId,
-  //     city: p.city || '',
-  //     experienceYears: p.experienceYears || 0,
-  //     isChief: !!p.isChief,
-  //     status: p.status,
-  //     createdAt: p.createdAt,
-  //     matchesScored: scoredMap.get(key) || 0,
-  //     upcomingMatches: upcomingMap.get(key) || 0,
-  //     ballsRecorded,
-  //     accuracy,
-  //     rating: ratingOf(accuracy),
-  //   };
-  // });
 }
 
 const findMine = (req) => {
