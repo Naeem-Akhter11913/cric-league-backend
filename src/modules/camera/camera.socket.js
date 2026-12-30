@@ -2,12 +2,17 @@ const { Match } = require('../../models');
 const { readCameraToken } = require('../../utils/cameraLink');
 const logger = require('../../utils/logger');
 const media = require('./media');
+const facebook = require('./facebook');
 
 // matchId -> { socket, clientId, transport, producers: Map(kind -> producer), timer }
 // Step 3 (FFmpeg -> Facebook) will read the producers from here.
 const cameras = new Map();
 
-function stopCamera(matchId, reason) {
+const producersOf = (matchId) => () => cameras.get(matchId)?.producers || new Map();
+
+// keepBroadcast: the phone only lost its connection and is expected back
+function stopCamera(matchId, reason, keepBroadcast = false) {
+  if (keepBroadcast) facebook.cameraLost(matchId); else facebook.stop(matchId);
   const cam = cameras.get(matchId);
   if (!cam) return;
   cameras.delete(matchId);
@@ -51,7 +56,7 @@ function registerCamera(socket) {
     // the same phone reconnecting replaces its old session; a second phone is refused
     if (other && other.clientId !== clientId) throw new Error('Another phone is already live for this match.');
     const router = await media.getRouter();
-    stopCamera(id);
+    stopCamera(id, undefined, true);
     matchId = id;
     cameras.set(id, { socket, clientId, token, producers: new Map() });
     return { rtpCapabilities: router.rtpCapabilities };
@@ -73,6 +78,7 @@ function registerCamera(socket) {
     const cam = mine();
     const producer = await cam.transport.produce({ kind, rtpParameters });
     cam.producers.set(kind, producer);
+    if (kind === 'video') facebook.cameraBack(matchId, producersOf(matchId));
 
     // every 3s: tell the phone how much video is really arriving, and re-check the link
     cam.timer ||= setInterval(async () => {
@@ -83,6 +89,7 @@ function registerCamera(socket) {
           videoBytes: stat?.bytesReceived ?? stat?.byteCount ?? 0,
           videoKbps: Math.round((stat?.recvBitrate ?? stat?.bitrate ?? 0) / 1000),
           audio: cam.producers.has('audio'),
+          facebook: facebook.status(matchId),
         });
         await checkLink(cam.token);
       } catch (err) {
@@ -92,10 +99,17 @@ function registerCamera(socket) {
     return { id: producer.id };
   });
 
+  on('cam:facebook', async ({ live }) => {
+    const cam = mine();
+    if (!live) return facebook.stop(matchId);
+    if (!cam.producers.has('video')) throw new Error('Wait until the server is receiving video.');
+    facebook.start(matchId, producersOf(matchId));
+  });
+
   on('cam:stop', async () => { mine(); stopCamera(matchId); });
 
   socket.on('disconnect', () => {
-    if (cameras.get(matchId)?.socket === socket) stopCamera(matchId);
+    if (cameras.get(matchId)?.socket === socket) stopCamera(matchId, undefined, true);
   });
 }
 
