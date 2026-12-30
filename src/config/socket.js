@@ -1,19 +1,21 @@
 const { Server } = require('socket.io');
 const env = require('./env');
 const logger = require('../utils/logger');
+const { registerCamera } = require('../modules/camera/camera.socket');
 
 let io;
 
 function initSocket(httpServer) {
   io = new Server(httpServer, {
     cors: {
-      origin: env.clientUrl,
+      origin: String(env.clientUrl).split(',').map((o) => o.trim()).filter(Boolean),
       credentials: true,
     },
   });
 
   io.on('connection', (socket) => {
     logger.info(`Socket connected: ${socket.id}`);
+    registerCamera(socket);
 
     // Client joins a match room to receive live score/commentary updates
     socket.on('join_match_room', (matchId) => {

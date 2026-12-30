@@ -13,4 +13,9 @@ function broadcastMatchCompleted(matchId, payload) {
   getIO().to(`match:${matchId}`).emit('match_completed', payload);
 }
 
-module.exports = { broadcastBallScored, broadcastInningsEnd, broadcastMatchCompleted };
+// toss, innings start, new batter, new bowler: viewers reload the score
+function broadcastScoreChanged(matchId) {
+  getIO().to(`match:${matchId}`).emit('score_changed');
+}
+
+module.exports = { broadcastScoreChanged, broadcastBallScored, broadcastInningsEnd, broadcastMatchCompleted };
