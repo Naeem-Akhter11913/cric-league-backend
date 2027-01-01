@@ -13,6 +13,7 @@ router.use('/tournaments', require('../modules/tournament/tournament.routes'));
 router.use('/matches', require('../modules/match/match.routes'));
 router.use('/scoring', require('../modules/scoring/scoring.routes'));
 router.use('/venues', require('../modules/venue/venue.routes'));
+router.use('/broadcast', require('../modules/camera/broadcast.routes')); // super admin
 router.use('/scorers', require('../modules/scorer/scorer.routes'));
 // router.use('/stats', require('../modules/stats/stats.routes'));
 router.use('/points-table', require('../modules/pointsTable/pointsTable.routes'));

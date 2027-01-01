@@ -3,6 +3,8 @@ const rateLimit = require('express-rate-limit');
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 300,
+  // the Studio screen checks the broadcast every few seconds (the route still needs a login)
+  skip: (req) => req.method === 'GET' && /^\/broadcast\/matches\/[a-f0-9]{24}$/i.test(req.path),
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Too many requests, please try again later.' },

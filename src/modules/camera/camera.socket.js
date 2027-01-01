@@ -4,13 +4,12 @@ const logger = require('../../utils/logger');
 const media = require('./media');
 const facebook = require('./facebook');
 
-// matchId -> { socket, clientId, transport, producers: Map(kind -> producer), timer }
-// Step 3 (FFmpeg -> Facebook) will read the producers from here.
-const cameras = new Map();
+const cameras = new Map();  // video: matchId -> { socket, clientId, token, transport, producers, timer, kbps }
+const controls = new Map(); // the open camera page, which takes Studio's commands: matchId -> { socket, clientId, token, state }
 
 const producersOf = (matchId) => () => cameras.get(matchId)?.producers || new Map();
 
-// keepBroadcast: the phone only lost its connection and is expected back
+// keepBroadcast: the video only stopped for now and is expected back
 function stopCamera(matchId, reason, keepBroadcast = false) {
   if (keepBroadcast) facebook.cameraLost(matchId); else facebook.stop(matchId);
   const cam = cameras.get(matchId);
@@ -22,39 +21,62 @@ function stopCamera(matchId, reason, keepBroadcast = false) {
   logger.info(`Camera stopped for match ${matchId}`);
 }
 
+// the link was reset: throw the old camera out completely
+function disconnect(matchId, reason) {
+  controls.get(matchId)?.socket.emit('cam:stopped', reason);
+  controls.delete(matchId);
+  stopCamera(matchId, reason);
+}
+
 const checkLink = async (token) => {
   const link = readCameraToken(token);
   const match = link && (await Match.findById(link.m).select('+cameraKey status').lean());
   if (!match || match.cameraKey !== link.k || !['scheduled', 'toss_done', 'live', 'innings_break'].includes(match.status)) {
-    throw new Error('This camera link no longer works. Ask the organizer for a new one.');
+    throw new Error('This camera link no longer works. Ask for a new one.');
   }
   return String(match._id);
 };
 
+const BUSY = 'Another phone is already using this camera link.';
+
 function registerCamera(socket) {
   let matchId;
+  let controlId;
   const mine = () => {
     const cam = cameras.get(matchId);
-    if (!cam || cam.socket !== socket) throw new Error('Camera session ended. Tap Send video again.');
+    if (!cam || cam.socket !== socket) throw new Error('Camera session ended.');
     return cam;
   };
   // every request is answered with { data } or { error }
   const on = (event, fn) =>
     socket.on(event, async (payload, ack) => {
-      if (typeof ack !== 'function') return;
+      const reply = typeof ack === 'function' ? ack : () => {};
       try {
-        ack({ data: await fn(payload || {}) });
+        reply({ data: await fn(payload || {}) });
       } catch (err) {
         logger.warn(`${event}: ${err.message}`);
-        ack({ error: err.message });
+        reply({ error: err.message });
       }
     });
+
+  on('cam:control', async ({ token, clientId }) => {
+    const id = await checkLink(token);
+    const other = controls.get(id);
+    if (other && other.clientId !== clientId) throw new Error(BUSY);
+    controlId = id;
+    controls.set(id, { socket, clientId, token, state: other?.state || {} });
+  });
+
+  on('cam:state', async ({ cameraOn, muted, facing }) => {
+    const control = controls.get(controlId);
+    if (control?.socket === socket) control.state = { cameraOn: !!cameraOn, muted: !!muted, facing: String(facing || '') };
+  });
 
   on('cam:join', async ({ token, clientId }) => {
     const id = await checkLink(token);
     const other = cameras.get(id);
     // the same phone reconnecting replaces its old session; a second phone is refused
-    if (other && other.clientId !== clientId) throw new Error('Another phone is already live for this match.');
+    if (other && other.clientId !== clientId) throw new Error(BUSY);
     const router = await media.getRouter();
     stopCamera(id, undefined, true);
     matchId = id;
@@ -85,32 +107,62 @@ function registerCamera(socket) {
       try {
         const video = cam.producers.get('video');
         const [stat] = video ? await video.getStats() : [];
+        cam.kbps = Math.round((stat?.recvBitrate ?? stat?.bitrate ?? 0) / 1000);
         socket.emit('cam:status', {
           videoBytes: stat?.bytesReceived ?? stat?.byteCount ?? 0,
-          videoKbps: Math.round((stat?.recvBitrate ?? stat?.bitrate ?? 0) / 1000),
+          videoKbps: cam.kbps,
           audio: cam.producers.has('audio'),
           facebook: facebook.status(matchId),
         });
         await checkLink(cam.token);
       } catch (err) {
-        if (/link/.test(err.message)) stopCamera(matchId, err.message);
+        if (/link/.test(err.message)) disconnect(matchId, err.message);
       }
     }, 3000);
     return { id: producer.id };
   });
 
-  on('cam:facebook', async ({ live }) => {
-    const cam = mine();
-    if (!live) return facebook.stop(matchId);
-    if (!cam.producers.has('video')) throw new Error('Wait until the server is receiving video.');
-    facebook.start(matchId, producersOf(matchId));
-  });
-
-  on('cam:stop', async () => { mine(); stopCamera(matchId); });
+  // Facebook is controlled from Studio, so it is not ended here
+  on('cam:stop', async () => { mine(); stopCamera(matchId, undefined, true); });
 
   socket.on('disconnect', () => {
+    if (controls.get(controlId)?.socket === socket) controls.delete(controlId);
     if (cameras.get(matchId)?.socket === socket) stopCamera(matchId, undefined, true);
   });
 }
 
-module.exports = { registerCamera, stopCamera, cameras };
+// what Studio shows
+function statusOf(matchId) {
+  const cam = cameras.get(matchId);
+  const control = controls.get(matchId);
+  return {
+    camera: {
+      open: Boolean(control),                       // is the link open on a phone
+      ...control?.state,
+      connected: Boolean(cam?.producers.has('video')),
+      producerId: cam?.producers.get('video')?.id || null,
+      kbps: cam?.kbps || 0,
+      audio: Boolean(cam?.producers.has('audio')),
+    },
+    facebook: facebook.status(matchId),
+  };
+}
+
+const COMMANDS = ['start', 'stop', 'mute', 'unmute', 'flip'];
+function sendCommand(matchId, action) {
+  if (!COMMANDS.includes(action)) throw new Error('Unknown command');
+  const control = controls.get(matchId);
+  if (!control) throw new Error('The camera link is not open on any phone.');
+  control.socket.emit('cam:command', action);
+}
+
+function goLive(matchId, streamKey) {
+  if (!cameras.get(matchId)?.producers.has('video')) throw new Error('The camera is not sending video yet.');
+  facebook.start(matchId, producersOf(matchId), streamKey);
+}
+
+module.exports = {
+  registerCamera, statusOf, sendCommand, goLive, disconnect,
+  endLive: (matchId) => facebook.stop(matchId),
+  producersFor: (matchId) => producersOf(matchId)(),
+};

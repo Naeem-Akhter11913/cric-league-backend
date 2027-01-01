@@ -17,6 +17,7 @@
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "express-rate-limit": "^7.2.0",
+    "ffmpeg-static": "^5.3.0",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "mediasoup": "^3.19.3",
@@ -25,6 +26,7 @@
     "multer": "^2.3.0",
     "socket.io": "^4.7.5",
     "uuid": "^9.0.1",
+    "vercel": "^69.11.1",
     "zod": "^3.23.8"
   },
   "devDependencies": {

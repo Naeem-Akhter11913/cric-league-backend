@@ -2,6 +2,7 @@ const { Server } = require('socket.io');
 const env = require('./env');
 const logger = require('../utils/logger');
 const { registerCamera } = require('../modules/camera/camera.socket');
+const { registerStudio } = require('../modules/camera/studio.socket');
 
 let io;
 
@@ -16,6 +17,7 @@ function initSocket(httpServer) {
   io.on('connection', (socket) => {
     logger.info(`Socket connected: ${socket.id}`);
     registerCamera(socket);
+    registerStudio(socket);
 
     // Client joins a match room to receive live score/commentary updates
     socket.on('join_match_room', (matchId) => {
